@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pandas as pd
 
-from src.providers.store import SQLiteCacheStore
+from src.providers.store import (
+    DynamoDBCacheStore,
+    FirestoreCacheStore,
+    SQLiteCacheStore,
+    get_store,
+)
 from src.tools.live_data import (
     fetch_player_stats,
     fetch_team_cap_sheet,
@@ -26,6 +32,61 @@ def test_sqlite_cache_store_ttl_and_crud(tmp_path: Path) -> None:
 
     store.delete("k1")
     assert store.get("k1") is None
+
+
+def test_firestore_cache_store_ttl_and_crud() -> None:
+    docs: dict[str, dict] = {}
+
+    class _FakeDocSnap:
+        def __init__(self, data: dict | None) -> None:
+            self._data = data
+            self.exists = data is not None
+
+        def to_dict(self) -> dict | None:
+            return self._data
+
+    class _FakeDocRef:
+        def __init__(self, doc_id: str) -> None:
+            self._doc_id = doc_id
+
+        def get(self) -> _FakeDocSnap:
+            return _FakeDocSnap(docs.get(self._doc_id))
+
+        def set(self, payload: dict) -> None:
+            docs[self._doc_id] = payload
+
+        def delete(self) -> None:
+            docs.pop(self._doc_id, None)
+
+    mock_client = MagicMock()
+    mock_client.collection.return_value.document.side_effect = _FakeDocRef
+
+    store = FirestoreCacheStore(client=mock_client)
+    store.set("player:1", {"ppg": 25.0}, ttl_seconds=60)
+    assert store.get("player:1") == {"ppg": 25.0}
+
+    # Simulate expired TTL
+    doc_id = store._doc_id("player:1")
+    docs[doc_id]["expires_at"] = datetime.now(UTC) - timedelta(seconds=10)
+    assert store.get("player:1") is None
+
+
+def test_dynamodb_cache_store_ttl_and_crud(monkeypatch) -> None:
+    items: dict[str, dict] = {}
+    mock_table = MagicMock()
+    mock_table.put_item.side_effect = lambda Item: items.__setitem__(Item["pk"], Item)
+    mock_table.get_item.side_effect = lambda Key: {"Item": items.get(Key["pk"])}
+    mock_table.delete_item.side_effect = lambda Key: items.pop(Key["pk"], None)
+
+    store = DynamoDBCacheStore(table=mock_table)
+    store.set("cap:LAL", {"payroll": 195_000_000}, ttl_seconds=60)
+    assert store.get("cap:LAL") == {"payroll": 195_000_000}
+
+    store.set("cap:OLD", {"payroll": 100}, ttl_seconds=-10)
+    assert store.get("cap:OLD") is None
+
+    monkeypatch.setenv("STORE_PROVIDER", "sqlite")
+    assert isinstance(get_store(":memory:"), SQLiteCacheStore)
 
 
 def test_fetch_player_stats_live_and_cached(tmp_path: Path) -> None:
