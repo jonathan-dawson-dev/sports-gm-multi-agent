@@ -10,7 +10,12 @@ from langgraph.graph import END, START, StateGraph
 from src.models import TeamCapSheet, TradeProposal, TradeState
 from src.providers.llm import get_llm
 from src.providers.telemetry import get_tracer
-from src.tools.cap_validator import SALARY_CAP_2026_27, validate_trade
+from src.tools.cap_validator import (
+    SALARY_CAP_2026_27,
+    SECOND_APRON_2026_27,
+    _is_restricted_second_apron_pick,
+    validate_trade,
+)
 from src.tools.live_data import (
     fetch_player_stats,
     fetch_team_cap_sheet,
@@ -133,14 +138,54 @@ def coach_node(state: TradeState) -> dict[str, Any]:
         return {"coach_notes": [*state.coach_notes, note]}
 
 
+def _revise_illegal_proposal(
+    proposal: TradeProposal,
+    team_a_cap: TeamCapSheet | None,
+    team_b_cap: TeamCapSheet | None,
+) -> TradeProposal:
+    """Apply deterministic CBA-compliant repairs when a proposal fails cap validation."""
+    updates: dict[str, Any] = {}
+
+    if team_a_cap and team_a_cap.total_payroll >= SECOND_APRON_2026_27:
+        if proposal.team_a_outgoing_cash > 0:
+            updates["team_a_outgoing_cash"] = 0
+        filtered_picks_a = [
+            p for p in proposal.team_a_outgoing_picks if not _is_restricted_second_apron_pick(p)
+        ]
+        if len(filtered_picks_a) != len(proposal.team_a_outgoing_picks):
+            updates["team_a_outgoing_picks"] = filtered_picks_a
+        if len(proposal.team_a_outgoing_players) > 1:
+            top_a = max(proposal.team_a_outgoing_players, key=lambda p: p.salary)
+            updates["team_a_outgoing_players"] = [top_a]
+
+    if team_b_cap and team_b_cap.total_payroll >= SECOND_APRON_2026_27:
+        if proposal.team_b_outgoing_cash > 0:
+            updates["team_b_outgoing_cash"] = 0
+        filtered_picks_b = [
+            p for p in proposal.team_b_outgoing_picks if not _is_restricted_second_apron_pick(p)
+        ]
+        if len(filtered_picks_b) != len(proposal.team_b_outgoing_picks):
+            updates["team_b_outgoing_picks"] = filtered_picks_b
+        if len(proposal.team_b_outgoing_players) > 1:
+            top_b = max(proposal.team_b_outgoing_players, key=lambda p: p.salary)
+            updates["team_b_outgoing_players"] = [top_b]
+
+    return proposal.model_copy(update=updates) if updates else proposal
+
+
 def gm_node(state: TradeState) -> dict[str, Any]:
     """Rebuild/Asset-Management GM agent evaluating cap flexibility and revising illegal deals."""
     with tracer.start_as_current_span("graph.gm_node") as span:
         next_iteration = state.iteration + 1
         span.set_attribute("trade.iteration", next_iteration)
 
-        llm = get_llm(role="worker", thinking_level="medium")
         proposal = state.proposal
+        if proposal is not None and state.cap_validation and not state.cap_validation.is_legal:
+            proposal = _revise_illegal_proposal(
+                proposal, state.team_a_cap_sheet, state.team_b_cap_sheet
+            )
+
+        llm = get_llm(role="worker", thinking_level="medium")
         cap_feedback = (
             state.cap_validation.summary if state.cap_validation else "Pending cap validation."
         )
@@ -166,6 +211,7 @@ def gm_node(state: TradeState) -> dict[str, Any]:
         )
         note = _extract_text(response.content)
         return {
+            "proposal": proposal,
             "iteration": next_iteration,
             "gm_notes": [*state.gm_notes, note],
         }

@@ -32,11 +32,17 @@ class SQLiteCacheStore:
 
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
         self.db_path = Path(db_path)
-        if str(self.db_path) != ":memory:":
+        self._is_memory = str(self.db_path) == ":memory:"
+        self._memory_conn: sqlite3.Connection | None = None
+        if self._is_memory:
+            self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+        else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
+        if self._memory_conn is not None:
+            return self._memory_conn
         return sqlite3.connect(self.db_path)
 
     def _init_db(self) -> None:

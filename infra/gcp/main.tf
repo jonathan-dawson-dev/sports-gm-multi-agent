@@ -14,6 +14,10 @@ provider "google" {
   region  = var.region
 }
 
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
 variable "project_id" {
   description = "GCP Project ID"
   type        = string
@@ -37,7 +41,13 @@ variable "service_name" {
 }
 
 variable "image_uri" {
-  description = "Container image URI in Artifact Registry"
+  description = "Container image URI in Artifact Registry (leave empty for initial infra bootstrap)"
+  type        = string
+  default     = ""
+}
+
+variable "alert_email" {
+  description = "Optional email address for $10/month budget alerts"
   type        = string
   default     = ""
 }
@@ -81,20 +91,22 @@ resource "google_firestore_field" "cache_ttl" {
 }
 
 resource "google_cloud_run_v2_service" "app" {
+  count               = var.image_uri != "" ? 1 : 0
   name                = var.service_name
   location            = var.region
   deletion_protection = false
 
   template {
-    service_account = google_service_account.runtime_sa.email
+    service_account                  = google_service_account.runtime_sa.email
+    max_instance_request_concurrency = 4
 
     scaling {
       min_instance_count = 0
-      max_instance_count = 3
+      max_instance_count = 2
     }
 
     containers {
-      image = var.image_uri != "" ? var.image_uri : "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.app.repository_id}/${var.service_name}:latest"
+      image = var.image_uri
 
       ports {
         container_port = 8080
@@ -133,12 +145,22 @@ resource "google_cloud_run_v2_service" "app" {
   ]
 }
 
+resource "google_monitoring_notification_channel" "budget_email" {
+  count        = var.alert_email != "" ? 1 : 0
+  display_name = "${var.service_name} Budget Email"
+  type         = "email"
+
+  labels = {
+    email_address = var.alert_email
+  }
+}
+
 resource "google_billing_budget" "monthly_cap" {
   billing_account = var.billing_account_id
   display_name    = "${var.service_name}-monthly-budget"
 
   budget_filter {
-    projects = ["projects/${var.project_id}"]
+    projects = ["projects/${data.google_project.current.number}"]
   }
 
   amount {
@@ -159,11 +181,19 @@ resource "google_billing_budget" "monthly_cap" {
   threshold_rules {
     threshold_percent = 1.0
   }
+
+  dynamic "all_updates_rule" {
+    for_each = var.alert_email != "" ? [1] : []
+    content {
+      monitoring_notification_channels = [google_monitoring_notification_channel.budget_email[0].id]
+      disable_default_iam_recipients   = false
+    }
+  }
 }
 
 output "cloud_run_url" {
-  description = "Cloud Run service URL"
-  value       = google_cloud_run_v2_service.app.uri
+  description = "Cloud Run service URL (populated after image_uri is provided)"
+  value       = var.image_uri != "" ? google_cloud_run_v2_service.app[0].uri : ""
 }
 
 output "artifact_registry_repo" {
