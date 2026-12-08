@@ -1,0 +1,35 @@
+[project]
+name = "sports-gm-multi-agent"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "ddgs>=9.16.1",
+    "fastapi>=0.165.2",
+    "google-cloud-firestore>=2.34.2",
+    "httpx>=0.29.0",
+    "langchain-aws>=1.10.2",
+    "langchain-core>=1.9.2",
+    "langchain-google-genai>=4.4.3",
+    "langchain-google-vertexai>=3.3.0",
+    "langgraph>=1.2.25",
+    "nba-api>=1.12.0",
+    "opentelemetry-sdk>=1.46.1",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
