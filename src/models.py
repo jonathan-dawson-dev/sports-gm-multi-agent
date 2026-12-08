@@ -50,7 +50,9 @@ class TeamCapSheet(BaseModel):
     team: str
     season: str = "2026-27"
     total_payroll: int = Field(ge=0, description="Total 2026-27 team payroll in USD")
-    cap_space: int = Field(default=0, description="Remaining cap space below salary cap (0 if over)")
+    cap_space: int = Field(
+        default=0, description="Remaining cap space below salary cap (0 if over)"
+    )
     apron_status: ApronStatus = "below_cap"
     players: list[Player] = Field(default_factory=list)
     draft_picks: list[str] = Field(default_factory=list)

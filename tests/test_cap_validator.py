@@ -94,7 +94,9 @@ def test_first_apron_enforces_100_percent_matching() -> None:
 
 
 def test_second_apron_bans_aggregation_cash_and_distant_picks() -> None:
-    team_a = TeamCapSheet(team="BOS", total_payroll=SECOND_APRON_2026_27, apron_status="second_apron")
+    team_a = TeamCapSheet(
+        team="BOS", total_payroll=SECOND_APRON_2026_27, apron_status="second_apron"
+    )
     team_b = TeamCapSheet(team="UTA", total_payroll=130_000_000, apron_status="below_cap")
 
     # Aggregating 2 outgoing players is banned

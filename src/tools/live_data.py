@@ -245,7 +245,9 @@ def fetch_team_cap_sheet(
         target_url = url or f"https://www.basketball-reference.com/contracts/{team_code}.html"
 
         try:
-            with httpx.Client(headers=WEB_BROWSER_HEADERS, timeout=timeout, follow_redirects=True) as client:
+            with httpx.Client(
+                headers=WEB_BROWSER_HEADERS, timeout=timeout, follow_redirects=True
+            ) as client:
                 response = client.get(target_url)
                 response.raise_for_status()
                 cap_sheet = parse_team_salary_html(response.text, team_code, season=season)
