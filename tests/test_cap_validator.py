@@ -1,0 +1,143 @@
+"""Unit tests for the deterministic 2026-27 NBA CBA cap validator."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from src.models import Player, TeamCapSheet, TradeProposal, TradeState
+from src.tools.cap_validator import (
+    FIRST_APRON_2026_27,
+    LUXURY_TAX_2026_27,
+    SALARY_CAP_2026_27,
+    SECOND_APRON_2026_27,
+    classify_apron_status,
+    validate_trade,
+)
+
+
+def _player(name: str, team: str, salary: int) -> Player:
+    return Player(name=name, team=team, salary=salary)
+
+
+def test_classify_apron_status_thresholds() -> None:
+    assert classify_apron_status(SALARY_CAP_2026_27) == "below_cap"
+    assert classify_apron_status(SALARY_CAP_2026_27 + 1) == "over_cap"
+    assert classify_apron_status(LUXURY_TAX_2026_27) == "above_tax"
+    assert classify_apron_status(FIRST_APRON_2026_27) == "first_apron"
+    assert classify_apron_status(SECOND_APRON_2026_27) == "second_apron"
+
+
+def test_below_cap_team_absorbs_salary_with_cap_space() -> None:
+    team_a = TeamCapSheet(team="SAS", total_payroll=130_000_000, apron_status="below_cap")
+    team_b = TeamCapSheet(team="CHI", total_payroll=175_000_000, apron_status="over_cap")
+
+    proposal = TradeProposal(
+        team_a="SAS",
+        team_b="CHI",
+        team_a_outgoing_players=[_player("Player A", "SAS", 5_000_000)],
+        team_b_outgoing_players=[_player("Player B", "CHI", 20_000_000)],
+    )
+    # SAS post-trade: 145M <= 164.961M (legal via cap space); CHI sheds 15M (legal)
+    result = validate_trade(proposal, team_a, team_b)
+    assert result.is_legal is True
+    assert result.violations == []
+    assert result.team_a_post_trade_payroll == 145_000_000
+    assert result.team_a_post_trade_apron == "below_cap"
+
+
+def test_over_cap_125_percent_plus_250k_matching() -> None:
+    team_a = TeamCapSheet(team="MIA", total_payroll=180_000_000, apron_status="over_cap")
+    team_b = TeamCapSheet(team="ATL", total_payroll=180_000_000, apron_status="over_cap")
+
+    # 10M * 1.25 + 250k = 12,750,000 max incoming
+    legal_proposal = TradeProposal(
+        team_a="MIA",
+        team_b="ATL",
+        team_a_outgoing_players=[_player("A", "MIA", 10_000_000)],
+        team_b_outgoing_players=[_player("B", "ATL", 12_750_000)],
+    )
+    assert validate_trade(legal_proposal, team_a, team_b).is_legal is True
+
+    illegal_proposal = TradeProposal(
+        team_a="MIA",
+        team_b="ATL",
+        team_a_outgoing_players=[_player("A", "MIA", 10_000_000)],
+        team_b_outgoing_players=[_player("B", "ATL", 12_750_001)],
+    )
+    result = validate_trade(illegal_proposal, team_a, team_b)
+    assert result.is_legal is False
+    assert any("125% + $250k" in v for v in result.violations)
+
+
+def test_first_apron_enforces_100_percent_matching() -> None:
+    team_a = TeamCapSheet(team="NYK", total_payroll=FIRST_APRON_2026_27, apron_status="first_apron")
+    team_b = TeamCapSheet(team="DET", total_payroll=140_000_000, apron_status="below_cap")
+
+    legal = TradeProposal(
+        team_a="NYK",
+        team_b="DET",
+        team_a_outgoing_players=[_player("A", "NYK", 20_000_000)],
+        team_b_outgoing_players=[_player("B", "DET", 20_000_000)],
+    )
+    assert validate_trade(legal, team_a, team_b).is_legal is True
+
+    illegal = TradeProposal(
+        team_a="NYK",
+        team_b="DET",
+        team_a_outgoing_players=[_player("A", "NYK", 20_000_000)],
+        team_b_outgoing_players=[_player("B", "DET", 20_000_001)],
+    )
+    result = validate_trade(illegal, team_a, team_b)
+    assert result.is_legal is False
+    assert any("First Apron violation" in v for v in result.violations)
+
+
+def test_second_apron_bans_aggregation_cash_and_distant_picks() -> None:
+    team_a = TeamCapSheet(team="BOS", total_payroll=SECOND_APRON_2026_27, apron_status="second_apron")
+    team_b = TeamCapSheet(team="UTA", total_payroll=130_000_000, apron_status="below_cap")
+
+    # Aggregating 2 outgoing players is banned
+    agg_proposal = TradeProposal(
+        team_a="BOS",
+        team_b="UTA",
+        team_a_outgoing_players=[
+            _player("P1", "BOS", 10_000_000),
+            _player("P2", "BOS", 10_000_000),
+        ],
+        team_b_outgoing_players=[_player("Star", "UTA", 18_000_000)],
+    )
+    agg_result = validate_trade(agg_proposal, team_a, team_b)
+    assert agg_result.is_legal is False
+    assert any("cannot aggregate multiple outgoing contracts" in v for v in agg_result.violations)
+
+    # Cash + distant pick swap are banned
+    cash_pick_proposal = TradeProposal(
+        team_a="BOS",
+        team_b="UTA",
+        team_a_outgoing_players=[_player("P1", "BOS", 20_000_000)],
+        team_b_outgoing_players=[_player("P2", "UTA", 18_000_000)],
+        team_a_outgoing_cash=1_000_000,
+        team_a_outgoing_picks=["2033 1st Round Swap"],
+    )
+    cp_result = validate_trade(cash_pick_proposal, team_a, team_b)
+    assert cp_result.is_legal is False
+    assert any("cannot send cash" in v for v in cp_result.violations)
+    assert any("distant future picks or pick swaps" in v for v in cp_result.violations)
+
+    # Single-player 1-for-1 within 100% salary without cash/restricted picks is legal
+    legal_second_apron = TradeProposal(
+        team_a="BOS",
+        team_b="UTA",
+        team_a_outgoing_players=[_player("P1", "BOS", 20_000_000)],
+        team_b_outgoing_players=[_player("P2", "UTA", 18_000_000)],
+        team_a_outgoing_picks=["2028 2nd Round"],
+    )
+    assert validate_trade(legal_second_apron, team_a, team_b).is_legal is True
+
+
+def test_trade_state_enforces_bounded_autonomy() -> None:
+    state = TradeState()
+    assert state.max_iterations == 3
+    with pytest.raises(ValidationError):
+        TradeState(max_iterations=4)
