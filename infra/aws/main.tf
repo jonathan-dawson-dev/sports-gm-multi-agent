@@ -26,7 +26,13 @@ variable "service_name" {
 }
 
 variable "image_uri" {
-  description = "Container image URI in ECR"
+  description = "Container image URI in ECR (leave empty for initial infra bootstrap)"
+  type        = string
+  default     = ""
+}
+
+variable "alert_email" {
+  description = "Optional email address for $10/month budget alerts"
   type        = string
   default     = ""
 }
@@ -119,14 +125,21 @@ resource "aws_iam_role_policy" "lambda_least_privilege" {
   })
 }
 
+resource "aws_cloudwatch_log_group" "lambda_logs" {
+  name              = "/aws/lambda/${var.service_name}"
+  retention_in_days = 7
+}
+
 resource "aws_lambda_function" "app" {
-  function_name = var.service_name
-  role          = aws_iam_role.lambda_role.arn
-  package_type  = "Image"
-  image_uri     = var.image_uri != "" ? var.image_uri : "${aws_ecr_repository.app.repository_url}:latest"
-  architectures = ["arm64"]
-  timeout       = 60
-  memory_size   = 1024
+  count                          = var.image_uri != "" ? 1 : 0
+  function_name                  = var.service_name
+  role                           = aws_iam_role.lambda_role.arn
+  package_type                   = "Image"
+  image_uri                      = var.image_uri
+  architectures                  = ["arm64"]
+  timeout                        = 60
+  memory_size                    = 1024
+  reserved_concurrent_executions = 2
 
   tracing_config {
     mode = "Active"
@@ -140,12 +153,16 @@ resource "aws_lambda_function" "app" {
     }
   }
 
-  depends_on = [aws_iam_role_policy.lambda_least_privilege]
+  depends_on = [
+    aws_iam_role_policy.lambda_least_privilege,
+    aws_cloudwatch_log_group.lambda_logs,
+  ]
 }
 
 resource "aws_lambda_function_url" "app" {
-  function_name      = aws_lambda_function.app.function_name
-  authorization_type = "NONE"
+  count              = var.image_uri != "" ? 1 : 0
+  function_name      = aws_lambda_function.app[0].function_name
+  authorization_type = "AWS_IAM"
 }
 
 resource "aws_budgets_budget" "monthly_cap" {
@@ -154,11 +171,22 @@ resource "aws_budgets_budget" "monthly_cap" {
   limit_amount = "10"
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
+
+  dynamic "notification" {
+    for_each = var.alert_email != "" ? [50, 90, 100] : []
+    content {
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = notification.value
+      threshold_type             = "PERCENTAGE"
+      notification_type          = "ACTUAL"
+      subscriber_email_addresses = [var.alert_email]
+    }
+  }
 }
 
 output "lambda_function_url" {
-  description = "AWS Lambda Function URL"
-  value       = aws_lambda_function_url.app.function_url
+  description = "AWS Lambda Function URL (populated after image_uri is provided)"
+  value       = var.image_uri != "" ? aws_lambda_function_url.app[0].function_url : ""
 }
 
 output "ecr_repository_url" {

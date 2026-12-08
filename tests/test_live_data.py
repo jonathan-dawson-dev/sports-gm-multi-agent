@@ -33,6 +33,10 @@ def test_sqlite_cache_store_ttl_and_crud(tmp_path: Path) -> None:
     store.delete("k1")
     assert store.get("k1") is None
 
+    mem_store = SQLiteCacheStore(":memory:")
+    mem_store.set("mem_key", {"ok": True}, ttl_seconds=60)
+    assert mem_store.get("mem_key") == {"ok": True}
+
 
 def test_firestore_cache_store_ttl_and_crud() -> None:
     docs: dict[str, dict] = {}
@@ -151,10 +155,10 @@ def test_fetch_team_cap_sheet_parses_html_and_caches(tmp_path: Path) -> None:
     sample_html = """
     <html><body>
       <table id="contracts">
-        <tr><th>Player</th><th>2026-27</th></tr>
-        <tr><td>Jayson Tatum</td><td>$58,537,600</td></tr>
-        <tr><td>Jaylen Brown</td><td>$57,078,728</td></tr>
-        <tr><td>Team Totals</td><td>$225,000,000</td></tr>
+        <tr><th>Player</th><th>2025-26</th><th>2026-27</th></tr>
+        <tr><td>Jayson Tatum</td><td>$54,126,450</td><td>$58,537,600</td></tr>
+        <tr><td>Jaylen Brown</td><td>$53,142,264</td><td>$57,078,728</td></tr>
+        <tr><td>Team Totals</td><td>$210,000,000</td><td>$225,000,000</td></tr>
       </table>
     </body></html>
     """

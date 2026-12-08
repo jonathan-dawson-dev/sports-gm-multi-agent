@@ -19,8 +19,9 @@ LUXURY_TAX_2026_27 = 200_428_000
 FIRST_APRON_2026_27 = 209_015_000
 SECOND_APRON_2026_27 = 221_686_000
 
-# Standard non-apron over-cap salary matching allowance (125% + $250k)
-OVER_CAP_MATCH_MULTIPLIER = 1.25
+# CBA Over-Cap (below First Apron) 3-tier matching thresholds
+TIER_1_OUTGOING_LIMIT = 7_500_000
+TIER_2_OUTGOING_LIMIT = 29_000_000
 OVER_CAP_MATCH_CUSHION = 250_000
 
 # Distant pick threshold (7+ years out from 2026-27 season)
@@ -38,6 +39,31 @@ def classify_apron_status(payroll: int) -> ApronStatus:
     if payroll > SALARY_CAP_2026_27:
         return "over_cap"
     return "below_cap"
+
+
+def max_over_cap_incoming_salary(outgoing_salary: int) -> int:
+    """Compute maximum incoming salary for an over-cap team below the First Apron."""
+    if outgoing_salary <= TIER_1_OUTGOING_LIMIT:
+        return int(outgoing_salary * 2.0) + OVER_CAP_MATCH_CUSHION
+    if outgoing_salary <= TIER_2_OUTGOING_LIMIT:
+        return outgoing_salary + TIER_1_OUTGOING_LIMIT
+    return int(outgoing_salary * 1.25) + OVER_CAP_MATCH_CUSHION
+
+
+def _find_duplicate_players(players: list[Player]) -> list[str]:
+    """Return display names of any duplicate players in a list."""
+    seen: set[tuple[str, str]] = set()
+    duplicates: list[str] = []
+    for player in players:
+        key = (
+            player.player_id.strip() or player.name.strip().lower(),
+            player.team.strip().upper(),
+        )
+        if key in seen:
+            duplicates.append(player.name)
+        else:
+            seen.add(key)
+    return duplicates
 
 
 def _validate_team_side(
@@ -79,7 +105,10 @@ def _validate_team_side(
                 )
 
     # 2. Salary matching rules
-    if post_payroll <= SALARY_CAP_2026_27:
+    if incoming_salary == 0:
+        # Sending out salary/picks/cash without taking back salary is always cap-legal.
+        pass
+    elif post_payroll <= SALARY_CAP_2026_27:
         # Team remains under the salary cap after the trade; cap space absorbs incoming salary.
         pass
     elif pre_payroll >= FIRST_APRON_2026_27 or post_payroll > FIRST_APRON_2026_27:
@@ -90,12 +119,12 @@ def _validate_team_side(
                 f"exceeds 100% of outgoing salary (${outgoing_salary:,})."
             )
     else:
-        # Over-cap (below First Apron): 125% + $250,000 matching rule.
-        max_incoming = int(outgoing_salary * OVER_CAP_MATCH_MULTIPLIER) + OVER_CAP_MATCH_CUSHION
+        # Over-cap (below First Apron): official 3-tier CBA matching rule.
+        max_incoming = max_over_cap_incoming_salary(outgoing_salary)
         if incoming_salary > max_incoming:
             violations.append(
                 f"Salary matching violation ({team_name}): incoming salary (${incoming_salary:,}) "
-                f"exceeds 125% + $250k limit (${max_incoming:,}) for outgoing "
+                f"exceeds CBA matching limit (${max_incoming:,}) for outgoing "
                 f"salary (${outgoing_salary:,})."
             )
 
@@ -130,20 +159,54 @@ def validate_trade(
 ) -> CapValidationResult:
     """Deterministically validate a two-team trade against 2026-27 NBA CBA rules."""
     with tracer.start_as_current_span("cap_validator.validate_trade") as span:
-        span.set_attribute("trade.team_a", proposal.team_a)
-        span.set_attribute("trade.team_b", proposal.team_b)
+        team_a = proposal.team_a.strip().upper()
+        team_b = proposal.team_b.strip().upper()
+        span.set_attribute("trade.team_a", team_a)
+        span.set_attribute("trade.team_b", team_b)
 
         violations: list[str] = []
         warnings: list[str] = []
 
-        if proposal.team_a == proposal.team_b:
-            violations.append(f"Invalid trade: cannot trade team {proposal.team_a} with itself.")
+        if team_a == team_b:
+            violations.append(f"Invalid trade: cannot trade team {team_a} with itself.")
 
-        if not proposal.team_a_outgoing_players and not proposal.team_b_outgoing_players:
-            violations.append("Invalid trade: at least one player must be included in the trade.")
+        if team_a_cap.team.strip().upper() != team_a:
+            violations.append(
+                f"Cap sheet mismatch: expected {team_a} cap sheet, got {team_a_cap.team}."
+            )
+        if team_b_cap.team.strip().upper() != team_b:
+            violations.append(
+                f"Cap sheet mismatch: expected {team_b} cap sheet, got {team_b_cap.team}."
+            )
+
+        if team_a_cap.source == "fallback":
+            violations.append(
+                f"Unverified cap data ({team_a}): cannot approve trade using fallback payroll."
+            )
+        if team_b_cap.source == "fallback":
+            violations.append(
+                f"Unverified cap data ({team_b}): cannot approve trade using fallback payroll."
+            )
+
+        has_assets = any(
+            [
+                proposal.team_a_outgoing_players,
+                proposal.team_b_outgoing_players,
+                proposal.team_a_outgoing_picks,
+                proposal.team_b_outgoing_picks,
+                proposal.team_a_outgoing_cash > 0,
+                proposal.team_b_outgoing_cash > 0,
+            ]
+        )
+        if not has_assets:
+            violations.append("Invalid trade: at least one player, pick, or cash asset is required.")
+
+        all_players = [*proposal.team_a_outgoing_players, *proposal.team_b_outgoing_players]
+        for dup in _find_duplicate_players(all_players):
+            violations.append(f"Invalid trade: duplicate player '{dup}' included in proposal.")
 
         a_out, a_in, a_post, a_apron, a_viol, a_warn = _validate_team_side(
-            team_name=proposal.team_a,
+            team_name=team_a,
             cap_sheet=team_a_cap,
             outgoing_players=proposal.team_a_outgoing_players,
             incoming_players=proposal.team_b_outgoing_players,
@@ -151,7 +214,7 @@ def validate_trade(
             outgoing_cash=proposal.team_a_outgoing_cash,
         )
         b_out, b_in, b_post, b_apron, b_viol, b_warn = _validate_team_side(
-            team_name=proposal.team_b,
+            team_name=team_b,
             cap_sheet=team_b_cap,
             outgoing_players=proposal.team_b_outgoing_players,
             incoming_players=proposal.team_a_outgoing_players,
@@ -170,8 +233,8 @@ def validate_trade(
 
         if is_legal:
             summary = (
-                f"LEGAL TRADE: {proposal.team_a} (${a_out:,} out / ${a_in:,} in, "
-                f"post-trade {a_apron}) <-> {proposal.team_b} (${b_out:,} out / ${b_in:,} in, "
+                f"LEGAL TRADE: {team_a} (${a_out:,} out / ${a_in:,} in, "
+                f"post-trade {a_apron}) <-> {team_b} (${b_out:,} out / ${b_in:,} in, "
                 f"post-trade {b_apron})."
             )
         else:

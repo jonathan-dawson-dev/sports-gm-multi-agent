@@ -118,6 +118,46 @@ def test_graph_illegal_trade_bounces_to_gm_up_to_max_iterations() -> None:
     assert result.cap_validation is not None and result.cap_validation.is_legal is False
 
 
+def test_graph_gm_revises_second_apron_cash_and_picks_to_approval() -> None:
+    # Iteration 1 fails due to Second Apron cash + 2033 swap; GM strips both -> Iteration 2 approved
+    proposal = TradeProposal(
+        team_a="BOS",
+        team_b="UTA",
+        team_a_outgoing_players=[
+            Player(name="P1", team="BOS", salary=20_000_000, ppg=16.0, games_played=20)
+        ],
+        team_b_outgoing_players=[
+            Player(name="P2", team="UTA", salary=18_000_000, ppg=15.0, games_played=20)
+        ],
+        team_a_outgoing_cash=500_000,
+        team_a_outgoing_picks=["2033 1st Round Swap"],
+    )
+    team_a_cap = TeamCapSheet(team="BOS", total_payroll=225_000_000, apron_status="second_apron")
+    team_b_cap = TeamCapSheet(team="UTA", total_payroll=130_000_000, apron_status="below_cap")
+
+    with (
+        patch("src.graph.fetch_trade_injury_news", return_value=[]),
+        patch("src.graph.get_llm", return_value=_mock_llm_response("Revised proposal.")),
+    ):
+        graph = build_trade_graph()
+        result = TradeState.model_validate(
+            graph.invoke(
+                TradeState(
+                    proposal=proposal,
+                    team_a_cap_sheet=team_a_cap,
+                    team_b_cap_sheet=team_b_cap,
+                    max_iterations=3,
+                )
+            )
+        )
+
+    assert result.status == "approved"
+    assert result.iteration == 2
+    assert result.proposal is not None
+    assert result.proposal.team_a_outgoing_cash == 0
+    assert result.proposal.team_a_outgoing_picks == []
+
+
 def test_fastapi_health_and_simulate_trade() -> None:
     client = TestClient(app)
     health = client.get("/health")
@@ -165,3 +205,59 @@ def test_fastapi_health_and_simulate_trade() -> None:
     body = resp.json()
     assert body["status"] == "approved"
     assert body["final_summary"] == "API memo."
+
+
+def test_fastapi_api_key_and_rate_limit(monkeypatch) -> None:
+    from src.main import _request_timestamps
+
+    _request_timestamps.clear()
+    client = TestClient(app)
+
+    monkeypatch.setenv("API_KEY", "super-secret-key")
+    monkeypatch.setenv("RATE_LIMIT_RPM", "1")
+
+    payload = {
+        "proposal": {
+            "team_a": "SAS",
+            "team_b": "CHI",
+            "team_a_outgoing_players": [
+                {"name": "Player A", "team": "SAS", "salary": 10000000, "ppg": 12.0, "games_played": 15}
+            ],
+            "team_b_outgoing_players": [
+                {"name": "Player B", "team": "CHI", "salary": 10000000, "ppg": 12.5, "games_played": 15}
+            ],
+        },
+        "team_a_cap_sheet": {"team": "SAS", "total_payroll": 140000000, "apron_status": "below_cap"},
+        "team_b_cap_sheet": {"team": "CHI", "total_payroll": 175000000, "apron_status": "over_cap"},
+    }
+
+    # Health stays public
+    assert client.get("/health").status_code == 200
+
+    # Missing or wrong key -> 401
+    assert client.post("/simulate-trade", json=payload).status_code == 401
+    assert (
+        client.post("/simulate-trade", json=payload, headers={"X-API-Key": "wrong"}).status_code
+        == 401
+    )
+
+    with (
+        patch("src.graph.fetch_trade_injury_news", return_value=[]),
+        patch("src.graph.get_llm", return_value=_mock_llm_response("Auth memo.")),
+    ):
+        ok_resp = client.post(
+            "/simulate-trade",
+            json=payload,
+            headers={"X-API-Key": "super-secret-key"},
+        )
+        assert ok_resp.status_code == 200
+
+        # Second request within 60s exceeds RATE_LIMIT_RPM=1 -> 429
+        rl_resp = client.post(
+            "/simulate-trade",
+            json=payload,
+            headers={"X-API-Key": "super-secret-key"},
+        )
+        assert rl_resp.status_code == 429
+
+    _request_timestamps.clear()

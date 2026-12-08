@@ -170,13 +170,14 @@ def fetch_player_stats(
 
 
 def parse_team_salary_html(html: str, team_abbr: str, season: str = SEASON_2026_27) -> TeamCapSheet:
-    """Parse an HTML team salary table into a TeamCapSheet."""
+    """Parse an HTML team salary table into a TeamCapSheet for the requested season."""
     soup = BeautifulSoup(html, "html.parser")
     players: list[Player] = []
     parsed_total = 0
 
     table = soup.find("table")
     if table is not None:
+        season_col_idx: int | None = None
         for row in table.find_all("tr"):
             cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
             if len(cells) < 2:
@@ -184,13 +185,22 @@ def parse_team_salary_html(html: str, team_abbr: str, season: str = SEASON_2026_
             name_cell = cells[0]
             lowered = name_cell.lower()
             if not name_cell or lowered in ("player", "name"):
-                continue
-            salary_val = 0
-            for cell in cells[1:]:
-                if "$" in cell:
-                    salary_val = _parse_salary_str(cell)
-                    if salary_val > 0:
+                for idx, header in enumerate(cells[1:], start=1):
+                    if season in header:
+                        season_col_idx = idx
                         break
+                continue
+
+            salary_val = 0
+            if season_col_idx is not None and season_col_idx < len(cells):
+                salary_val = _parse_salary_str(cells[season_col_idx])
+            else:
+                for cell in cells[1:]:
+                    if "$" in cell:
+                        salary_val = _parse_salary_str(cell)
+                        if salary_val > 0:
+                            break
+
             if "total" in lowered:
                 parsed_total = salary_val
                 continue
