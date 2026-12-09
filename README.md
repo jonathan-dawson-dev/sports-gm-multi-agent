@@ -17,7 +17,7 @@ flowchart LR
     Synth --> Out["TradeState JSON Response"]
 
     Scout -. "6h TTL Cache" .-> Store[("SQLite / Firestore / DynamoDB")]
-    API -. "OTel Spans" .-> Trace["OpenTelemetry (Cloud Trace / X-Ray)"]
+    API -. "OTel Spans" .-> Trace["OpenTelemetry (export disabled by default; optional console export)"]
 ```
 
 ### Core Engineering Guardrails
@@ -50,7 +50,7 @@ flowchart LR
   - **AWS Lambda Function URL:** Enforces `authorization_type = "AWS_IAM"` (SigV4 required; unauthenticated requests return `403`), `reserved_concurrent_executions = 2`, and `7`-day CloudWatch log retention.
 - **Application Layer (`src/main.py`):** Constant-time `X-API-Key` verification (when `API_KEY` is set) and a per-instance sliding-window rate limiter (`RATE_LIMIT_RPM`, default `20` req/min returning `429`) on `POST /simulate-trade`, while `GET /health` remains open for platform probes.
 - **Container (`Dockerfile`):** Multi-stage `python:3.12-slim` + `uv` build running as non-root `appuser` on port `8080` with `aws-lambda-adapter:0.9.1`.
-- **Least-Privilege IAM & Budgets:** Zero static cloud keys; dedicated Service Account / IAM Role scoped strictly to inference, cache table/collection, and tracing, plus `$10/month` budget alerts on both clouds.
+- **Runtime IAM & Budgets:** Dedicated Service Account / IAM Role without static cloud keys, plus `$10/month` budget alerts on both clouds. GCP grants project-level Vertex AI, Firestore, and trace permissions; AWS scopes DynamoDB access to the cache table ARN while permitting inference across foundation models/inference profiles and wildcard logging/tracing resources.
 
 ---
 
