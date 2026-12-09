@@ -147,9 +147,11 @@ resource "aws_lambda_function" "app" {
 
   environment {
     variables = {
-      MODEL_PROVIDER = "aws_bedrock"
-      STORE_PROVIDER = "dynamodb"
-      DYNAMODB_TABLE = aws_dynamodb_table.cache.name
+      MODEL_PROVIDER  = "aws_bedrock"
+      STORE_PROVIDER  = "dynamodb"
+      DYNAMODB_TABLE  = aws_dynamodb_table.cache.name
+      WORKER_MODEL    = "us.amazon.nova-2-lite-v1:0"
+      SYNTHESIS_MODEL = "us.anthropic.claude-sonnet-4-6"
     }
   }
 
