@@ -1,6 +1,6 @@
 # Multi-Agent Sports GM & Trade Simulator
 
-A cloud-native, multi-agent NBA Front Office trade simulator built with **LangGraph**, **FastAPI**, **Pydantic v2**, and **OpenTelemetry**. It pairs a bounded Coach-vs.-GM debate loop with a **deterministic 2026-27 NBA CBA Cap Arbiter** and a **6-hour read-through live data layer**, packaged in a single container that runs identically on **GCP Cloud Run** and **AWS Lambda Function URLs**.
+A production-hardened, multi-cloud NBA Front Office trade simulator built with **LangGraph**, **FastAPI**, **Pydantic v2**, and **OpenTelemetry**. It pairs a bounded Win-Now Coach vs. Rebuild GM debate loop with a **deterministic 2026-27 NBA CBA Cap Arbiter** and a **6-hour read-through live data layer**, packaged in a single container that runs identically on **GCP Cloud Run** and **AWS Lambda Function URLs**.
 
 ---
 
@@ -8,35 +8,49 @@ A cloud-native, multi-agent NBA Front Office trade simulator built with **LangGr
 
 ```mermaid
 flowchart LR
-    API["FastAPI (/simulate-trade)"] --> Scout["Scouting Node<br/>(nba_api, httpx+bs4, ddgs)"]
+    API["FastAPI (/simulate-trade)<br/>X-API-Key + Rate Limit"] --> Scout["Scouting Node<br/>(nba_api, httpx+bs4, ddgs)"]
     Scout --> Coach["Win-Now Coach<br/>(WORKER_MODEL)"]
-    Coach --> GM["Rebuild GM<br/>(WORKER_MODEL)"]
-    GM --> Arbiter{"Deterministic Cap Arbiter<br/>(2026-27 CBA Python)"}
+    Coach --> GM["Rebuild GM<br/>(WORKER_MODEL / CBA Repair)"]
+    GM --> Arbiter{"Deterministic Cap Arbiter<br/>(2026-27 CBA Pure Python)"}
     Arbiter -->|"Illegal & iter < max_iterations (<= 3)"| GM
     Arbiter -->|"Legal OR max_iterations reached"| Synth["Final Synthesis Memo<br/>(SYNTHESIS_MODEL)"]
     Synth --> Out["TradeState JSON Response"]
 
     Scout -. "6h TTL Cache" .-> Store[("SQLite / Firestore / DynamoDB")]
-    API -. "OTel Spans" .-> Trace["OpenTelemetry"]
+    API -. "OTel Spans" .-> Trace["OpenTelemetry (Cloud Trace / X-Ray)"]
 ```
 
-### Key Engineering Guardrails
-1. **Bounded Autonomy:** Cyclic edges in `src/graph.py` enforce `max_iterations <= 3` in `TradeState`.
-2. **Deterministic Cap Arbiter (`src/tools/cap_validator.py`):** All salary-cap math is computed in pure Python — never delegated to an LLM.
-3. **Resilient Live Data (`src/tools/live_data.py`):** Fetches 2026-27 player stats (`nba_api` with browser headers and timeout), team salary tables (`httpx` + `beautifulsoup4`), and trade/injury news (`ddgs`), backed by a 6-hour read-through cache and graceful fallbacks.
-4. **Observability (`src/providers/telemetry.py`):** OpenTelemetry spans instrument every LangGraph node, API endpoint, and external tool call.
+### Core Engineering Guardrails
+1. **Bounded Autonomy (`src/models.py`, `src/graph.py`):** Every cyclic edge enforces `max_iterations <= 3` in `TradeState`. When the Cap Arbiter rejects a deal, `gm_node` strips Second Apron violations (cash, distant picks/swaps, multi-player aggregation) and re-submits up to `max_iterations`.
+2. **Deterministic Cap Arbiter (`src/tools/cap_validator.py`):** All salary-cap arithmetic is computed in pure Python — never delegated to an LLM.
+3. **Resilient Live Data (`src/tools/live_data.py`):** Fetches 2026-27 player stats (`nba_api` with browser headers and timeout), team salary tables (`httpx` + `beautifulsoup4` with season-column matching), and trade/injury news (`ddgs`), backed by a 6-hour read-through cache and graceful fallbacks. Unverified `fallback` cap sheets cannot certify a trade as legal.
+4. **Observability (`src/providers/telemetry.py`):** OpenTelemetry spans instrument every LangGraph node, FastAPI request, and external tool call.
 
 ---
 
 ## Official 2026-27 NBA CBA Rules Enforced
 
-| Threshold | 2026-27 Amount | Enforced Rule |
+| Threshold / Rule | 2026-27 Amount | Enforced Behavior |
 | :--- | :--- | :--- |
 | **Salary Cap** | `$164,961,000` | Teams remaining under the cap absorb incoming salary via cap space. |
-| **Over Cap (Below 1st Apron)** | `> $164,961,000` | Incoming salary limited to `125% + $250,000` of outgoing salary. |
+| **Over Cap — Tier 1** | `outgoing <= $7,500,000` | Incoming salary limited to `200% + $250,000`. |
+| **Over Cap — Tier 2** | `$7,500,000 < outgoing <= $29,000,000` | Incoming salary limited to `outgoing + $7,500,000`. |
+| **Over Cap — Tier 3** | `outgoing > $29,000,000` | Incoming salary limited to `125% + $250,000`. |
 | **Luxury Tax** | `$200,428,000` | Tracked in `TeamCapSheet.apron_status` (`above_tax`). |
 | **First Apron** | `$209,015,000` | Incoming salary cannot exceed **100%** of outgoing salary. |
 | **Second Apron** | `$221,686,000` | Bans aggregating multiple outgoing contracts (`> 1` player), sending cash, and trading distant future picks (`>= 2033`) or pick swaps. |
+| **Integrity Guards** | — | Rejects duplicate players, normalized self-trades, mismatched team cap sheets, and unverified fallback payrolls; permits picks-only and picks-for-cash trades. |
+
+---
+
+## Security & Cost-Hardening
+
+- **No Unauthenticated Cloud Endpoints:**
+  - **GCP Cloud Run:** Private by default (IAM-authenticated; no `allUsers` invoker binding), `min_instance_count = 0`, `max_instance_count = 2`, `max_instance_request_concurrency = 4`.
+  - **AWS Lambda Function URL:** Enforces `authorization_type = "AWS_IAM"` (SigV4 required; unauthenticated requests return `403`), `reserved_concurrent_executions = 2`, and `7`-day CloudWatch log retention.
+- **Application Layer (`src/main.py`):** Constant-time `X-API-Key` verification (when `API_KEY` is set) and a per-instance sliding-window rate limiter (`RATE_LIMIT_RPM`, default `20` req/min returning `429`) on `POST /simulate-trade`, while `GET /health` remains open for platform probes.
+- **Container (`Dockerfile`):** Multi-stage `python:3.12-slim` + `uv` build running as non-root `appuser` on port `8080` with `aws-lambda-adapter:0.9.1`.
+- **Least-Privilege IAM & Budgets:** Zero static cloud keys; dedicated Service Account / IAM Role scoped strictly to inference, cache table/collection, and tracing, plus `$10/month` budget alerts on both clouds.
 
 ---
 
@@ -51,7 +65,7 @@ cp .env.example .env
 # Add your GEMINI_API_KEY to .env
 uv sync
 
-# Run lint & tests
+# Run lint & unit/smoke tests
 uv run ruff check .
 uv run pytest -v
 
@@ -59,7 +73,7 @@ uv run pytest -v
 uv run uvicorn src.main:app --host 0.0.0.0 --port 8080
 ```
 
-### Example API Request
+### Example Local Request
 ```bash
 curl -s http://localhost:8080/health
 
@@ -70,7 +84,8 @@ curl -s -X POST http://localhost:8080/simulate-trade \
       "team_a": "LAL",
       "team_b": "CHI",
       "team_a_outgoing_players": [{"name": "Rui Hachimura", "team": "LAL", "salary": 18259259}],
-      "team_b_outgoing_players": [{"name": "Alex Caruso", "team": "CHI", "salary": 18100000}]
+      "team_b_outgoing_players": [{"name": "Alex Caruso", "team": "CHI", "salary": 18100000}],
+      "team_a_outgoing_picks": ["2028 2nd Round"]
     },
     "team_a_cap_sheet": {"team": "LAL", "total_payroll": 195000000, "apron_status": "over_cap"},
     "team_b_cap_sheet": {"team": "CHI", "total_payroll": 160000000, "apron_status": "below_cap"}
@@ -81,49 +96,80 @@ curl -s -X POST http://localhost:8080/simulate-trade \
 
 ## Multi-Cloud Deployment
 
-A single multi-stage [Dockerfile](Dockerfile) (`python:3.12-slim` + `uv` + AWS Lambda Web Adapter `0.9.1` on port `8080`) powers both targets.
+A single multi-stage [Dockerfile](Dockerfile) powers both targets. Both Terraform stacks use a **two-step apply** so the container registry exists before Cloud Run / Lambda pulls the image.
 
 | Target | `MODEL_PROVIDER` | `STORE_PROVIDER` | Default Models | Terraform |
 | :--- | :--- | :--- | :--- | :--- |
 | **Local** | `gemini_studio` | `sqlite` (`data/cache.db`) | `gemini-4-hydrogen` / `gemini-4-neon` | — |
 | **GCP Cloud Run** | `gcp_vertex` | `firestore` | `gemini-4-hydrogen` / `gemini-4-neon` | `infra/gcp/main.tf` |
-| **AWS Lambda** | `aws_bedrock` | `dynamodb` | `us.amazon.nova-2-lite-v1:0` / `us.anthropic.claude-sonnet-4-6-v1:0` | `infra/aws/main.tf` |
+| **AWS Lambda** | `aws_bedrock` | `dynamodb` | `us.amazon.nova-2-lite-v1:0` / `us.anthropic.claude-sonnet-4-6` | `infra/aws/main.tf` |
 
 ### Deploy to GCP Cloud Run
-```bash
-cd infra/gcp
-terraform init
-terraform apply \
-  -var="project_id=<YOUR_GCP_PROJECT_ID>" \
-  -var="billing_account_id=<YOUR_BILLING_ACCOUNT_ID>"
+Enable required APIs (`run`, `artifactregistry`, `firestore`, `aiplatform`, `cloudbuild`, `cloudtrace`, `billingbudgets`, `monitoring`, `cloudresourcemanager`), then:
 
-# Build & push container to Artifact Registry
-gcloud builds submit --tag us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/sports-gm-multi-agent/sports-gm-multi-agent:latest ../..
+```bash
+# 1. Bootstrap Artifact Registry, Firestore (+ TTL), Service Account, and $10 Budget
+terraform -chdir=infra/gcp init
+terraform -chdir=infra/gcp apply \
+  -var="project_id=<YOUR_GCP_PROJECT_ID>" \
+  -var="billing_account_id=<YOUR_BILLING_ACCOUNT_ID>" \
+  -var="alert_email=<YOUR_ALERT_EMAIL>"
+
+# 2. Build & push container via Cloud Build
+gcloud builds submit \
+  --tag us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/sports-gm-multi-agent/sports-gm-multi-agent:latest \
+  . --project=<YOUR_GCP_PROJECT_ID>
+
+# 3. Deploy Cloud Run
+terraform -chdir=infra/gcp apply \
+  -var="project_id=<YOUR_GCP_PROJECT_ID>" \
+  -var="billing_account_id=<YOUR_BILLING_ACCOUNT_ID>" \
+  -var="alert_email=<YOUR_ALERT_EMAIL>" \
+  -var="image_uri=us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/sports-gm-multi-agent/sports-gm-multi-agent:latest"
+
+# Test IAM-protected endpoint
+TOKEN=$(gcloud auth print-identity-token)
+curl -H "Authorization: Bearer $TOKEN" <YOUR_CLOUD_RUN_URL>/health
 ```
 
 ### Deploy to AWS Lambda (Function URL)
 ```bash
-cd infra/aws
-terraform init
-terraform apply
+# 1. Bootstrap ECR, DynamoDB (+ TTL), IAM Role, CloudWatch Log Group, and $10 Budget
+terraform -chdir=infra/aws init
+terraform -chdir=infra/aws apply \
+  -var="alert_email=<YOUR_ALERT_EMAIL>"
 
-# Build arm64 image & push to ECR
-aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin <ECR_REGISTRY>
-docker buildx build --platform linux/arm64 -t <ECR_REPO_URL>:latest --push ../..
+# 2. Build arm64 image (--provenance=false for Lambda compatibility) & push to ECR
+aws ecr get-login-password --region us-west-2 | \
+  docker login --username AWS --password-stdin <YOUR_AWS_ACCOUNT_ID>.dkr.ecr.us-west-2.amazonaws.com
+
+docker buildx build --platform linux/arm64 --provenance=false \
+  -t <YOUR_AWS_ACCOUNT_ID>.dkr.ecr.us-west-2.amazonaws.com/sports-gm-multi-agent:latest \
+  --push .
+
+# 3. Deploy Lambda Function + AWS_IAM Function URL
+terraform -chdir=infra/aws apply \
+  -var="alert_email=<YOUR_ALERT_EMAIL>" \
+  -var="image_uri=<YOUR_AWS_ACCOUNT_ID>.dkr.ecr.us-west-2.amazonaws.com/sports-gm-multi-agent:latest"
 ```
+*(Invoke the AWS Function URL using AWS SigV4 signing, e.g., via `botocore.auth.SigV4Auth` or `awscurl --service lambda`.)*
 
 ---
 
 ## Cost Controls & Teardown
 
-Both Terraform stacks include **$10/month budget alerts** (`google_billing_budget` and `aws_budgets_budget`), scale-to-zero compute (`min_instance_count = 0` on Cloud Run; pay-per-request Lambda + DynamoDB), and least-privilege IAM.
-
-To tear down all cloud resources and stop any ongoing charges:
+Both stacks scale to zero when idle and include `$10/month` budget alerts. To tear down all cloud resources:
 
 ```bash
 # Tear down GCP resources
-cd infra/gcp && terraform destroy -var="project_id=<YOUR_GCP_PROJECT_ID>" -var="billing_account_id=<YOUR_BILLING_ACCOUNT_ID>"
+terraform -chdir=infra/gcp destroy \
+  -var="project_id=<YOUR_GCP_PROJECT_ID>" \
+  -var="billing_account_id=<YOUR_BILLING_ACCOUNT_ID>" \
+  -var="alert_email=<YOUR_ALERT_EMAIL>" \
+  -var="image_uri=us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/sports-gm-multi-agent/sports-gm-multi-agent:latest"
 
 # Tear down AWS resources
-cd infra/aws && terraform destroy
+terraform -chdir=infra/aws destroy \
+  -var="alert_email=<YOUR_ALERT_EMAIL>" \
+  -var="image_uri=<YOUR_AWS_ACCOUNT_ID>.dkr.ecr.us-west-2.amazonaws.com/sports-gm-multi-agent:latest"
 ```
