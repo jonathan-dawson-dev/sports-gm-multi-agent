@@ -20,7 +20,7 @@ ThinkingLevel = Literal["low", "medium", "high"]
 DEFAULT_GEMINI_WORKER_MODEL = "gemini-4-hydrogen"
 DEFAULT_GEMINI_SYNTHESIS_MODEL = "gemini-4-neon"
 DEFAULT_BEDROCK_WORKER_MODEL = "us.amazon.nova-2-lite-v1:0"
-DEFAULT_BEDROCK_SYNTHESIS_MODEL = "us.anthropic.claude-sonnet-4-6-v1:0"
+DEFAULT_BEDROCK_SYNTHESIS_MODEL = "us.anthropic.claude-sonnet-4-6"
 
 
 def _resolve_model_name(provider: str, role: ModelRole) -> str:
