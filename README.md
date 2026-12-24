@@ -22,14 +22,14 @@ flowchart LR
     Synth --> Out["TradeState JSON Response"]
 
     Scout -. "6h TTL Cache" .-> Store[("SQLite / Firestore / DynamoDB")]
-    API -. "OTel Spans + JSON Logs" .-> Trace["OpenTelemetry (none | console | otlp)"]
+    API -. "OTel Spans + JSON Logs + Weave" .-> Trace["OpenTelemetry & CoreWeave Forge (Weave)"]
 ```
 
 ### Core Engineering Guardrails
 1. **Bounded Autonomy (`src/models.py`, `src/graph.py`):** Every cyclic edge enforces `max_iterations <= 3` in `TradeState`. When the Cap Arbiter rejects a deal, `gm_node` strips Second Apron / Stepien Rule violations and proposes matching-salary roster fillers up to `max_iterations`.
 2. **Deterministic Cap Arbiter (`src/tools/cap_validator.py`):** All salary-cap arithmetic, 2- and 3-team routing, and Stepien Rule checks are computed in pure Python — never delegated to an LLM.
 3. **Resilient Live Data (`src/tools/live_data.py`):** Fetches 2026-27 player stats (`nba_api` with browser headers and timeout), team salary tables (`httpx` + `beautifulsoup4` with season-column matching), and trade/injury news (`ddgs`), backed by a 6-hour read-through cache and graceful fallbacks. Unverified `fallback` cap sheets cannot certify a trade as legal.
-4. **Observability (`src/providers/telemetry.py`):** Structured JSON logging (with OpenTelemetry `trace_id` / `span_id` correlation) and OpenTelemetry spans supporting `OTEL_EXPORTER=none | console | otlp` (`OTEL_EXPORTER_OTLP_ENDPOINT`).
+4. **Observability (`src/providers/telemetry.py`):** Structured JSON logging (with OpenTelemetry `trace_id` / `span_id` correlation), OpenTelemetry spans (`OTEL_EXPORTER=none | console | otlp`), and optional **CoreWeave Forge / W&B Weave** tracing (`@weave_op`) when `WEAVE_PROJECT` and `WANDB_API_KEY` are set.
 5. **Interactive War-Room UI & SSE Streaming (`src/main.py`, `src/static/index.html`):** Serves an interactive 2/3-team trade simulator at `GET /` backed by Server-Sent Events (`POST /simulate-trade/stream`).
 
 ---
@@ -104,11 +104,25 @@ curl -s -X POST http://localhost:8080/simulate-trade \
 
 A single multi-stage [Dockerfile](Dockerfile) powers both targets. Both Terraform stacks use a **two-step apply** so the container registry exists before Cloud Run / Lambda pulls the image.
 
-| Target | `MODEL_PROVIDER` | `STORE_PROVIDER` | Default Models | Terraform |
+| Target | `MODEL_PROVIDER` | `STORE_PROVIDER` | Default Models | Infra |
 | :--- | :--- | :--- | :--- | :--- |
 | **Local** | `gemini_studio` | `sqlite` (`data/cache.db`) | `gemini-4-hydrogen` / `gemini-4-neon` | — |
 | **GCP Cloud Run** | `gcp_vertex` | `firestore` | `gemini-4-hydrogen` / `gemini-4-neon` | `infra/gcp/main.tf` |
 | **AWS Lambda** | `aws_bedrock` | `dynamodb` | `us.amazon.nova-2-lite-v1:0` / `us.anthropic.claude-sonnet-4-6` | `infra/aws/main.tf` |
+| **CoreWeave Forge / Cloud** | `coreweave_forge` | `sqlite` | `meta-llama/Llama-3.1-8B-Instruct` / `meta-llama/Llama-3.3-70B-Instruct` | `infra/coreweave/deployment.yaml` |
+
+### Run on CoreWeave Forge (Open Models + Weave Evals)
+Set `MODEL_PROVIDER=coreweave_forge`, `WEAVE_PROJECT=sports-gm-multi-agent`, and `WANDB_API_KEY=<YOUR_FORGE_API_KEY>` in `.env` (uses `https://api.inference.wandb.ai/v1`), then run:
+
+```bash
+# Run automated Weave Evaluation across all 4 CBA/3-team scenarios
+uv run python scripts/run_weave_eval.py
+
+# Or launch the War-Room UI backed by CoreWeave Forge + Weave tracing
+uv run uvicorn src.main:app --host 0.0.0.0 --port 8080
+```
+
+For CoreWeave Kubernetes (CKS), apply [infra/coreweave/deployment.yaml](infra/coreweave/deployment.yaml) after creating the `sports-gm-secrets` Kubernetes secret.
 
 ### Deploy to GCP Cloud Run
 Enable required APIs (`run`, `artifactregistry`, `firestore`, `aiplatform`, `cloudbuild`, `cloudtrace`, `billingbudgets`, `monitoring`, `cloudresourcemanager`), then:
