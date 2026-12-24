@@ -17,8 +17,8 @@ from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.graph import build_trade_graph  # noqa: E402
-from src.models import Player, TeamCapSheet, TradeProposal, TradeState  # noqa: E402
+from src.graph import build_trade_graph
+from src.models import Player, TeamCapSheet, TradeProposal, TradeState
 
 load_dotenv()
 
