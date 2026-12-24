@@ -1,6 +1,6 @@
 [project]
 name = "sports-gm-multi-agent"
-version = "0.1.0"
+version = "2.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
@@ -12,12 +12,15 @@ dependencies = [
     "langchain-core>=1.9.2",
     "langchain-google-genai>=4.4.3",
     "langchain-google-vertexai>=3.3.0",
+    "langchain-openai>=1.8.8",
     "langgraph>=1.2.25",
     "nba-api>=1.12.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
     "opentelemetry-sdk>=1.46.1",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "uvicorn>=0.56.0",
+    "weave>=0.54.1",
 ]
 
 [dependency-groups]

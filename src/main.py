@@ -1,14 +1,19 @@
-"""FastAPI server exposing health check and multi-agent trade simulation endpoints."""
+"""FastAPI server exposing the War-Room UI, health check, and streaming trade simulator."""
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import time
 from collections import deque
+from collections.abc import Iterator
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from threading import Lock
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.graph import build_trade_graph
@@ -18,9 +23,16 @@ from src.providers.telemetry import configure_telemetry, get_tracer
 configure_telemetry()
 tracer = get_tracer(__name__)
 
+try:
+    APP_VERSION = version("sports-gm-multi-agent")
+except PackageNotFoundError:
+    APP_VERSION = "2.0.0"
+
+STATIC_DIR = Path(__file__).parent / "static"
+
 app = FastAPI(
     title="Multi-Agent Sports GM & Trade Simulator",
-    version="0.1.0",
+    version=APP_VERSION,
 )
 
 _RATE_LIMIT_WINDOW_SECONDS = 60.0
@@ -64,18 +76,35 @@ def _enforce_rate_limit() -> None:
 
 
 class SimulateTradeRequest(BaseModel):
-    """Request payload for POST /simulate-trade."""
+    """Request payload for POST /simulate-trade and POST /simulate-trade/stream."""
 
     proposal: TradeProposal
     team_a_cap_sheet: TeamCapSheet | None = None
     team_b_cap_sheet: TeamCapSheet | None = None
+    team_c_cap_sheet: TeamCapSheet | None = None
     max_iterations: int = Field(default=3, ge=1, le=3)
+
+
+def _to_initial_state(request: SimulateTradeRequest) -> TradeState:
+    return TradeState(
+        proposal=request.proposal,
+        team_a_cap_sheet=request.team_a_cap_sheet,
+        team_b_cap_sheet=request.team_b_cap_sheet,
+        team_c_cap_sheet=request.team_c_cap_sheet,
+        max_iterations=request.max_iterations,
+    )
+
+
+@app.get("/", include_in_schema=False)
+def war_room_ui() -> FileResponse:
+    """Serve the interactive Front Office War-Room UI."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Liveness endpoint."""
-    return {"status": "ok", "service": "sports-gm-multi-agent"}
+    return {"status": "ok", "service": "sports-gm-multi-agent", "version": APP_VERSION}
 
 
 @app.post(
@@ -88,13 +117,54 @@ def simulate_trade(request: SimulateTradeRequest) -> TradeState:
     with tracer.start_as_current_span("api.simulate_trade") as span:
         span.set_attribute("trade.team_a", request.proposal.team_a)
         span.set_attribute("trade.team_b", request.proposal.team_b)
+        if request.proposal.team_c:
+            span.set_attribute("trade.team_c", request.proposal.team_c)
 
         graph = build_trade_graph()
-        initial_state = TradeState(
-            proposal=request.proposal,
-            team_a_cap_sheet=request.team_a_cap_sheet,
-            team_b_cap_sheet=request.team_b_cap_sheet,
-            max_iterations=request.max_iterations,
-        )
-        result = graph.invoke(initial_state)
+        result = graph.invoke(_to_initial_state(request))
         return TradeState.model_validate(result)
+
+
+@app.post(
+    "/simulate-trade/stream",
+    dependencies=[Depends(_verify_api_key), Depends(_enforce_rate_limit)],
+)
+def simulate_trade_stream(request: SimulateTradeRequest) -> StreamingResponse:
+    """Stream LangGraph node updates as Server-Sent Events (SSE)."""
+
+    def _event_generator() -> Iterator[str]:
+        with tracer.start_as_current_span("api.simulate_trade_stream") as span:
+            span.set_attribute("trade.team_a", request.proposal.team_a)
+            span.set_attribute("trade.team_b", request.proposal.team_b)
+
+            graph = build_trade_graph()
+            state = _to_initial_state(request)
+            merged: dict = state.model_dump()
+
+            for chunk in graph.stream(state, stream_mode="updates"):
+                for node_name, update in chunk.items():
+                    if isinstance(update, dict):
+                        merged.update(
+                            {
+                                k: (
+                                    v.model_dump()
+                                    if isinstance(v, BaseModel)
+                                    else v
+                                )
+                                for k, v in update.items()
+                            }
+                        )
+                    payload = json.dumps(
+                        {"node": node_name, "update": update},
+                        default=lambda obj: obj.model_dump() if isinstance(obj, BaseModel) else str(obj),
+                    )
+                    yield f"event: node_update\ndata: {payload}\n\n"
+
+            final_state = TradeState.model_validate(merged)
+            yield f"event: complete\ndata: {final_state.model_dump_json()}\n\n"
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
