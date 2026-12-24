@@ -61,16 +61,24 @@ class TeamCapSheet(BaseModel):
 
 
 class TradeProposal(BaseModel):
-    """Two-team NBA trade proposal."""
+    """Two- or three-team NBA trade proposal."""
 
     team_a: str
     team_b: str
+    team_c: str | None = None
     team_a_outgoing_players: list[Player] = Field(default_factory=list)
     team_b_outgoing_players: list[Player] = Field(default_factory=list)
+    team_c_outgoing_players: list[Player] = Field(default_factory=list)
     team_a_outgoing_picks: list[str] = Field(default_factory=list)
     team_b_outgoing_picks: list[str] = Field(default_factory=list)
+    team_c_outgoing_picks: list[str] = Field(default_factory=list)
     team_a_outgoing_cash: int = Field(default=0, ge=0)
     team_b_outgoing_cash: int = Field(default=0, ge=0)
+    team_c_outgoing_cash: int = Field(default=0, ge=0)
+    player_destinations: dict[str, str] = Field(
+        default_factory=dict,
+        description="Optional mapping of player name -> receiving team for 3-team trades",
+    )
     rationale: str = ""
 
 
@@ -88,6 +96,10 @@ class CapValidationResult(BaseModel):
     team_b_incoming_salary: int = Field(default=0, ge=0)
     team_b_post_trade_payroll: int = Field(default=0, ge=0)
     team_b_post_trade_apron: ApronStatus = "below_cap"
+    team_c_outgoing_salary: int = Field(default=0, ge=0)
+    team_c_incoming_salary: int = Field(default=0, ge=0)
+    team_c_post_trade_payroll: int = Field(default=0, ge=0)
+    team_c_post_trade_apron: ApronStatus = "below_cap"
     summary: str = ""
 
 
@@ -97,6 +109,7 @@ class TradeState(BaseModel):
     proposal: TradeProposal | None = None
     team_a_cap_sheet: TeamCapSheet | None = None
     team_b_cap_sheet: TeamCapSheet | None = None
+    team_c_cap_sheet: TeamCapSheet | None = None
     cap_validation: CapValidationResult | None = None
     gm_notes: list[str] = Field(default_factory=list)
     coach_notes: list[str] = Field(default_factory=list)

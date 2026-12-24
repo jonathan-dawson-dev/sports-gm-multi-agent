@@ -1,6 +1,11 @@
 # Multi-Agent Sports GM & Trade Simulator
 
-A production-hardened, multi-cloud NBA Front Office trade simulator built with **LangGraph**, **FastAPI**, **Pydantic v2**, and **OpenTelemetry**. It pairs a bounded Win-Now Coach vs. Rebuild GM debate loop with a **deterministic 2026-27 NBA CBA Cap Arbiter** and a **6-hour read-through live data layer**, packaged in a single container that runs identically on **GCP Cloud Run** and **AWS Lambda Function URLs**.
+[![CI](https://github.com/jonathan-dawson-dev/sports-gm-multi-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathan-dawson-dev/sports-gm-multi-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jonathan-dawson-dev/sports-gm-multi-agent)](https://github.com/jonathan-dawson-dev/sports-gm-multi-agent/releases)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff/blob/main/README.md)
+
+A production-hardened, multi-cloud NBA Front Office trade simulator built with **LangGraph**, **FastAPI**, **Pydantic v2**, and **OpenTelemetry**. It pairs an interactive War-Room UI and bounded Win-Now Coach vs. Rebuild GM debate loop with a **deterministic 2026-27 NBA CBA Cap Arbiter** (2-team & 3-team trades + Stepien Rule) and a **6-hour read-through live data layer**, packaged in a single container that runs identically on **GCP Cloud Run** and **AWS Lambda Function URLs**.
 
 ---
 
@@ -17,14 +22,15 @@ flowchart LR
     Synth --> Out["TradeState JSON Response"]
 
     Scout -. "6h TTL Cache" .-> Store[("SQLite / Firestore / DynamoDB")]
-    API -. "OTel Spans" .-> Trace["OpenTelemetry (export disabled by default; optional console export)"]
+    API -. "OTel Spans + JSON Logs" .-> Trace["OpenTelemetry (none | console | otlp)"]
 ```
 
 ### Core Engineering Guardrails
-1. **Bounded Autonomy (`src/models.py`, `src/graph.py`):** Every cyclic edge enforces `max_iterations <= 3` in `TradeState`. When the Cap Arbiter rejects a deal, `gm_node` strips Second Apron violations (cash, distant picks/swaps, multi-player aggregation) and re-submits up to `max_iterations`.
-2. **Deterministic Cap Arbiter (`src/tools/cap_validator.py`):** All salary-cap arithmetic is computed in pure Python — never delegated to an LLM.
+1. **Bounded Autonomy (`src/models.py`, `src/graph.py`):** Every cyclic edge enforces `max_iterations <= 3` in `TradeState`. When the Cap Arbiter rejects a deal, `gm_node` strips Second Apron / Stepien Rule violations and proposes matching-salary roster fillers up to `max_iterations`.
+2. **Deterministic Cap Arbiter (`src/tools/cap_validator.py`):** All salary-cap arithmetic, 2- and 3-team routing, and Stepien Rule checks are computed in pure Python — never delegated to an LLM.
 3. **Resilient Live Data (`src/tools/live_data.py`):** Fetches 2026-27 player stats (`nba_api` with browser headers and timeout), team salary tables (`httpx` + `beautifulsoup4` with season-column matching), and trade/injury news (`ddgs`), backed by a 6-hour read-through cache and graceful fallbacks. Unverified `fallback` cap sheets cannot certify a trade as legal.
-4. **Observability (`src/providers/telemetry.py`):** OpenTelemetry spans instrument every LangGraph node, FastAPI request, and external tool call.
+4. **Observability (`src/providers/telemetry.py`):** Structured JSON logging (with OpenTelemetry `trace_id` / `span_id` correlation) and OpenTelemetry spans supporting `OTEL_EXPORTER=none | console | otlp` (`OTEL_EXPORTER_OTLP_ENDPOINT`).
+5. **Interactive War-Room UI & SSE Streaming (`src/main.py`, `src/static/index.html`):** Serves an interactive 2/3-team trade simulator at `GET /` backed by Server-Sent Events (`POST /simulate-trade/stream`).
 
 ---
 
@@ -39,7 +45,7 @@ flowchart LR
 | **Luxury Tax** | `$200,428,000` | Tracked in `TeamCapSheet.apron_status` (`above_tax`). |
 | **First Apron** | `$209,015,000` | Incoming salary cannot exceed **100%** of outgoing salary. |
 | **Second Apron** | `$221,686,000` | Bans aggregating multiple outgoing contracts (`> 1` player), sending cash, and trading distant future picks (`>= 2033`) or pick swaps. |
-| **Integrity Guards** | — | Rejects duplicate players, normalized self-trades, mismatched team cap sheets, and unverified fallback payrolls; permits picks-only and picks-for-cash trades. |
+| **Integrity & Stepien Guards** | — | Enforces the **Stepien Rule** (no consecutive future 1st-round picks), rejects duplicate players, normalized self-trades, mismatched team cap sheets, and unverified fallback payrolls; supports 2- & 3-team trades plus picks-only/cash deals. |
 
 ---
 

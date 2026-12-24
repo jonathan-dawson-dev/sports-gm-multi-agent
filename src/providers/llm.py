@@ -1,4 +1,4 @@
-"""Cloud-only LLM provider factory supporting Google AI Studio, Vertex AI, and AWS Bedrock."""
+"""Cloud-only LLM provider factory for Gemini Studio, Vertex AI, AWS Bedrock, and CoreWeave Forge."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from langchain_aws import ChatBedrockConverse
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_vertexai import ChatVertexAI
+from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
-ModelProvider = Literal["gemini_studio", "gcp_vertex", "aws_bedrock"]
+ModelProvider = Literal["gemini_studio", "gcp_vertex", "aws_bedrock", "coreweave_forge"]
 ModelRole = Literal["worker", "synthesis"]
 ThinkingLevel = Literal["low", "medium", "high"]
 
@@ -21,23 +22,28 @@ DEFAULT_GEMINI_WORKER_MODEL = "gemini-4-hydrogen"
 DEFAULT_GEMINI_SYNTHESIS_MODEL = "gemini-4-neon"
 DEFAULT_BEDROCK_WORKER_MODEL = "us.amazon.nova-2-lite-v1:0"
 DEFAULT_BEDROCK_SYNTHESIS_MODEL = "us.anthropic.claude-sonnet-4-6"
+DEFAULT_FORGE_WORKER_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+DEFAULT_FORGE_SYNTHESIS_MODEL = "meta-llama/Llama-3.3-70B-Instruct"
+DEFAULT_FORGE_BASE_URL = "https://api.inference.wandb.ai/v1"
 
 
 def _resolve_model_name(provider: str, role: ModelRole) -> str:
     """Resolve the model name from env vars or provider defaults."""
     if role == "worker":
-        default = (
-            DEFAULT_BEDROCK_WORKER_MODEL
-            if provider == "aws_bedrock"
-            else DEFAULT_GEMINI_WORKER_MODEL
-        )
+        if provider == "aws_bedrock":
+            default = DEFAULT_BEDROCK_WORKER_MODEL
+        elif provider == "coreweave_forge":
+            default = DEFAULT_FORGE_WORKER_MODEL
+        else:
+            default = DEFAULT_GEMINI_WORKER_MODEL
         return os.getenv("WORKER_MODEL", default)
 
-    default = (
-        DEFAULT_BEDROCK_SYNTHESIS_MODEL
-        if provider == "aws_bedrock"
-        else DEFAULT_GEMINI_SYNTHESIS_MODEL
-    )
+    if provider == "aws_bedrock":
+        default = DEFAULT_BEDROCK_SYNTHESIS_MODEL
+    elif provider == "coreweave_forge":
+        default = DEFAULT_FORGE_SYNTHESIS_MODEL
+    else:
+        default = DEFAULT_GEMINI_SYNTHESIS_MODEL
     return os.getenv("SYNTHESIS_MODEL", default)
 
 
@@ -84,7 +90,15 @@ def get_llm(
             temperature=0.2,
         )
 
+    if provider == "coreweave_forge":
+        return ChatOpenAI(
+            model=model_name,
+            base_url=os.getenv("COREWEAVE_FORGE_BASE_URL", DEFAULT_FORGE_BASE_URL),
+            api_key=os.getenv("WANDB_API_KEY"),
+            temperature=0.2,
+        )
+
     raise ValueError(
         f"Unsupported MODEL_PROVIDER={provider!r}. "
-        "Expected one of: 'gemini_studio', 'gcp_vertex', 'aws_bedrock'."
+        "Expected one of: 'gemini_studio', 'gcp_vertex', 'aws_bedrock', 'coreweave_forge'."
     )

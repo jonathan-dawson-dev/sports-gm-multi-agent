@@ -166,7 +166,7 @@ def test_duplicate_self_mismatch_fallback_and_picks_only() -> None:
         team_a_outgoing_picks=["2028 2nd Round"],
     )
     assert any(
-        "cannot trade team LAL with itself" in v
+        "duplicate team in proposal" in v
         for v in validate_trade(self_trade, team_a, team_a).violations
     )
 
@@ -206,3 +206,45 @@ def test_duplicate_self_mismatch_fallback_and_picks_only() -> None:
         team_b_outgoing_cash=500_000,
     )
     assert validate_trade(picks_only, team_a, team_b).is_legal is True
+
+
+def test_stepien_rule_and_three_team_trade() -> None:
+    team_a = TeamCapSheet(team="NYK", total_payroll=190_000_000, apron_status="over_cap")
+    team_b = TeamCapSheet(team="DET", total_payroll=145_000_000, apron_status="below_cap")
+    team_c = TeamCapSheet(team="UTA", total_payroll=145_000_000, apron_status="below_cap")
+
+    # Consecutive future 1st-round picks violate Stepien Rule
+    stepien_bad = TradeProposal(
+        team_a="NYK",
+        team_b="DET",
+        team_a_outgoing_players=[_player("A", "NYK", 15_000_000)],
+        team_b_outgoing_players=[_player("B", "DET", 15_000_000)],
+        team_a_outgoing_picks=["2028 1st Round", "2029 1st Round"],
+    )
+    res_bad = validate_trade(stepien_bad, team_a, team_b)
+    assert res_bad.is_legal is False
+    assert any("Stepien Rule violation" in v for v in res_bad.violations)
+
+    # Non-consecutive 1st-round picks are legal under Stepien Rule
+    stepien_ok = TradeProposal(
+        team_a="NYK",
+        team_b="DET",
+        team_a_outgoing_players=[_player("A", "NYK", 15_000_000)],
+        team_b_outgoing_players=[_player("B", "DET", 15_000_000)],
+        team_a_outgoing_picks=["2028 1st Round", "2030 1st Round"],
+    )
+    assert validate_trade(stepien_ok, team_a, team_b).is_legal is True
+
+    # 3-team ring trade
+    three_team = TradeProposal(
+        team_a="NYK",
+        team_b="DET",
+        team_c="UTA",
+        team_a_outgoing_players=[_player("A", "NYK", 15_000_000)],
+        team_b_outgoing_players=[_player("B", "DET", 15_000_000)],
+        team_c_outgoing_players=[_player("C", "UTA", 15_000_000)],
+    )
+    three_res = validate_trade(three_team, team_a, team_b, team_c)
+    assert three_res.is_legal is True
+    assert three_res.team_c_outgoing_salary == 15_000_000
+    assert three_res.team_c_incoming_salary == 15_000_000

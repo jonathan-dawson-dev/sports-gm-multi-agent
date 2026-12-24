@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sports-gm-multi-agent
+  labels:
+    app: sports-gm-multi-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sports-gm-multi-agent
+  template:
+    metadata:
+      labels:
+        app: sports-gm-multi-agent
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: api
+          image: ghcr.io/jonathan-dawson-dev/sports-gm-multi-agent:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MODEL_PROVIDER
+              value: coreweave_forge
+            - name: STORE_PROVIDER
+              value: sqlite
+            - name: WEAVE_PROJECT
+              value: sports-gm-multi-agent
+            - name: WANDB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sports-gm-secrets
+                  key: WANDB_API_KEY
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sports-gm-multi-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: sports-gm-multi-agent
+  ports:
+    - port: 80
+      targetPort: 8080

@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NBA Front Office War Room — v2.0</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="border-b border-emerald-500/30 bg-slate-900/80 backdrop-blur">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight text-emerald-400">
+          NBA Front Office War Room <span class="text-xs font-mono bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded ml-2">v2.0</span>
+        </h1>
+        <p class="text-xs text-slate-400">Multi-Agent Coach vs. GM Debate + Deterministic 2026-27 CBA Cap Arbiter</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <input id="apiKeyInput" type="password" placeholder="Optional X-API-Key"
+          class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500" />
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Left Column: Trade Builder -->
+    <section class="lg:col-span-5 space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Demo Presets</h2>
+          <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input id="threeTeamToggle" type="checkbox" class="accent-emerald-500" onchange="toggleTeamC()" />
+            3-Team Trade
+          </label>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button onclick="loadPreset('legal')" class="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 rounded-lg py-2 px-3 text-left">
+            Legal Over-Cap Swap
+          </button>
+          <button onclick="loadPreset('second_apron')" class="bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-lg py-2 px-3 text-left">
+            2nd Apron Auto-Repair
+          </button>
+          <button onclick="loadPreset('stepien')" class="bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 rounded-lg py-2 px-3 text-left">
+            Stepien Rule Repair
+          </button>
+          <button onclick="loadPreset('three_team')" class="bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 rounded-lg py-2 px-3 text-left">
+            3-Team Blockbuster
+          </button>
+        </div>
+      </div>
+
+      <!-- Team Cards -->
+      <div id="teamACard" class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-emerald-400">TEAM A</span>
+          <input id="teamAName" value="LAL" class="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono uppercase text-center" />
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label class="text-slate-400">Payroll ($)</label>
+            <input id="teamAPayroll" type="number" value="195000000" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+          <div>
+            <label class="text-slate-400">Outgoing Cash ($)</label>
+            <input id="teamACash" type="number" value="0" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Players (Name:Salary per line)</label>
+          <textarea id="teamAPlayers" rows="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono">Rui Hachimura:18259259</textarea>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Picks (comma-separated)</label>
+          <input id="teamAPicks" value="2028 2nd Round" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+        </div>
+      </div>
+
+      <div id="teamBCard" class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-amber-400">TEAM B</span>
+          <input id="teamBName" value="CHI" class="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono uppercase text-center" />
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label class="text-slate-400">Payroll ($)</label>
+            <input id="teamBPayroll" type="number" value="160000000" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+          <div>
+            <label class="text-slate-400">Outgoing Cash ($)</label>
+            <input id="teamBCash" type="number" value="0" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Players (Name:Salary per line)</label>
+          <textarea id="teamBPlayers" rows="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono">Alex Caruso:18100000</textarea>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Picks (comma-separated)</label>
+          <input id="teamBPicks" value="" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+        </div>
+      </div>
+
+      <div id="teamCCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-sky-400">TEAM C</span>
+          <input id="teamCName" value="UTA" class="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono uppercase text-center" />
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label class="text-slate-400">Payroll ($)</label>
+            <input id="teamCPayroll" type="number" value="145000000" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+          <div>
+            <label class="text-slate-400">Outgoing Cash ($)</label>
+            <input id="teamCCash" type="number" value="0" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+          </div>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Players (Name:Salary per line)</label>
+          <textarea id="teamCPlayers" rows="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono">Collin Sexton:18350000</textarea>
+        </div>
+        <div class="text-xs">
+          <label class="text-slate-400">Outgoing Picks (comma-separated)</label>
+          <input id="teamCPicks" value="" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 font-mono" />
+        </div>
+      </div>
+
+      <button id="runBtn" onclick="runSimulation()"
+        class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl transition">
+        Simulate Trade (Live Stream)
+      </button>
+    </section>
+
+    <!-- Right Column: Live Debate & Verdict -->
+    <section class="lg:col-span-7 space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Live Agent Timeline</h2>
+          <span id="statusBadge" class="text-xs font-mono px-2.5 py-0.5 rounded bg-slate-800 text-slate-400">Idle</span>
+        </div>
+        <div id="timeline" class="space-y-3 text-sm text-slate-300">
+          <p class="text-slate-500 text-xs">Choose a preset or customize teams, then click Simulate Trade.</p>
+        </div>
+      </div>
+
+      <div id="capBox" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-400">Deterministic Cap Arbiter</h3>
+        <p id="capSummary" class="text-sm font-mono text-slate-200"></p>
+      </div>
+
+      <div id="memoBox" class="hidden bg-slate-900 border border-emerald-500/40 rounded-xl p-4 space-y-2">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-400">Executive Synthesis Memo</h3>
+        <div id="memoText" class="text-sm text-slate-200 leading-relaxed space-y-2"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function toggleTeamC() {
+      const checked = document.getElementById('threeTeamToggle').checked;
+      document.getElementById('teamCCard').classList.toggle('hidden', !checked);
+    }
+
+    function parsePlayers(raw, team) {
+      return raw.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+        const [name, sal] = line.split(':');
+        return { name: (name || '').trim(), team, salary: parseInt((sal || '0').trim(), 10) || 0 };
+      });
+    }
+
+    function parsePicks(raw) {
+      return raw.split(',').map(s => s.trim()).filter(Boolean);
+    }
+
+    function classifyApron(payroll) {
+      if (payroll >= 221686000) return 'second_apron';
+      if (payroll >= 209015000) return 'first_apron';
+      if (payroll >= 200428000) return 'above_tax';
+      if (payroll > 164961000) return 'over_cap';
+      return 'below_cap';
+    }
+
+    function loadPreset(kind) {
+      const toggle = document.getElementById('threeTeamToggle');
+      if (kind === 'legal') {
+        toggle.checked = false; toggleTeamC();
+        teamAName.value = 'LAL'; teamAPayroll.value = 195000000; teamACash.value = 0;
+        teamAPlayers.value = 'Rui Hachimura:18259259'; teamAPicks.value = '2028 2nd Round';
+        teamBName.value = 'CHI'; teamBPayroll.value = 160000000; teamBCash.value = 0;
+        teamBPlayers.value = 'Alex Caruso:18100000'; teamBPicks.value = '';
+      } else if (kind === 'second_apron') {
+        toggle.checked = false; toggleTeamC();
+        teamAName.value = 'BOS'; teamAPayroll.value = 225000000; teamACash.value = 500000;
+        teamAPlayers.value = 'Derrick White:28100000'; teamAPicks.value = '2033 1st Round Swap';
+        teamBName.value = 'UTA'; teamBPayroll.value = 145000000; teamBCash.value = 0;
+        teamBPlayers.value = 'Collin Sexton:18350000'; teamBPicks.value = '';
+      } else if (kind === 'stepien') {
+        toggle.checked = false; toggleTeamC();
+        teamAName.value = 'NYK'; teamAPayroll.value = 190000000; teamACash.value = 0;
+        teamAPlayers.value = 'Mitchell Robinson:14300000'; teamAPicks.value = '2028 1st Round, 2029 1st Round';
+        teamBName.value = 'DET'; teamBPayroll.value = 145000000; teamBCash.value = 0;
+        teamBPlayers.value = 'Isaiah Stewart:15000000'; teamBPicks.value = '';
+      } else if (kind === 'three_team') {
+        toggle.checked = true; toggleTeamC();
+        teamAName.value = 'LAL'; teamAPayroll.value = 195000000; teamACash.value = 0;
+        teamAPlayers.value = 'Rui Hachimura:18259259'; teamAPicks.value = '2028 2nd Round';
+        teamBName.value = 'CHI'; teamBPayroll.value = 160000000; teamBCash.value = 0;
+        teamBPlayers.value = 'Alex Caruso:18100000'; teamBPicks.value = '';
+        teamCName.value = 'UTA'; teamCPayroll.value = 145000000; teamCCash.value = 0;
+        teamCPlayers.value = 'Collin Sexton:18350000'; teamCPicks.value = '';
+      }
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderMemoHtml(md) {
+      const safe = escapeHtml(md);
+      const lines = safe.split('\n');
+      const out = [];
+      let inList = false;
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        const trimmed = line.trim();
+        const fmt = s => s.replace(/\*\*(.+?)\*\*/g, '<strong class="text-slate-100 font-semibold">$1</strong>');
+        if (!trimmed) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          continue;
+        }
+        if (/^---+$/.test(trimmed)) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push('<hr class="border-slate-800 my-2" />');
+        } else if (trimmed.startsWith('### ')) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push(`<h4 class="text-sm font-semibold text-emerald-300 mt-3">${fmt(trimmed.slice(4))}</h4>`);
+        } else if (/^[\*\-]\s+/.test(trimmed)) {
+          if (!inList) { out.push('<ul class="list-disc pl-5 space-y-1 text-slate-300">'); inList = true; }
+          out.push(`<li>${fmt(trimmed.replace(/^[\*\-]\s+/, ''))}</li>`);
+        } else {
+          if (inList) { out.push('</ul>'); inList = false; }
+          out.push(`<p class="text-slate-200">${fmt(trimmed)}</p>`);
+        }
+      }
+      if (inList) out.push('</ul>');
+      return out.join('\n');
+    }
+
+    function appendTimeline(title, body, accent) {
+      const div = document.createElement('div');
+      div.className = `border-l-2 ${accent} pl-3 py-1`;
+      div.innerHTML = `<div class="text-xs font-semibold uppercase tracking-wide text-slate-400">${title}</div><div class="text-sm text-slate-200 mt-0.5"></div>`;
+      div.querySelector('div:last-child').textContent = body;
+      document.getElementById('timeline').appendChild(div);
+    }
+
+    async function runSimulation() {
+      const btn = document.getElementById('runBtn');
+      const badge = document.getElementById('statusBadge');
+      const timeline = document.getElementById('timeline');
+      const capBox = document.getElementById('capBox');
+      const memoBox = document.getElementById('memoBox');
+
+      btn.disabled = true; btn.textContent = 'Simulating...';
+      badge.textContent = 'Running'; badge.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300';
+      timeline.innerHTML = ''; capBox.classList.add('hidden'); memoBox.classList.add('hidden');
+
+      const teamA = teamAName.value.trim().toUpperCase();
+      const teamB = teamBName.value.trim().toUpperCase();
+      const isThree = document.getElementById('threeTeamToggle').checked;
+      const teamC = isThree ? teamCName.value.trim().toUpperCase() : null;
+
+      const payA = parseInt(teamAPayroll.value, 10) || 0;
+      const payB = parseInt(teamBPayroll.value, 10) || 0;
+      const payC = parseInt(teamCPayroll.value, 10) || 0;
+
+      const body = {
+        proposal: {
+          team_a: teamA,
+          team_b: teamB,
+          team_c: teamC,
+          team_a_outgoing_players: parsePlayers(teamAPlayers.value, teamA),
+          team_b_outgoing_players: parsePlayers(teamBPlayers.value, teamB),
+          team_c_outgoing_players: isThree ? parsePlayers(teamCPlayers.value, teamC) : [],
+          team_a_outgoing_picks: parsePicks(teamAPicks.value),
+          team_b_outgoing_picks: parsePicks(teamBPicks.value),
+          team_c_outgoing_picks: isThree ? parsePicks(teamCPicks.value) : [],
+          team_a_outgoing_cash: parseInt(teamACash.value, 10) || 0,
+          team_b_outgoing_cash: parseInt(teamBCash.value, 10) || 0,
+          team_c_outgoing_cash: isThree ? (parseInt(teamCCash.value, 10) || 0) : 0,
+        },
+        team_a_cap_sheet: { team: teamA, total_payroll: payA, apron_status: classifyApron(payA) },
+        team_b_cap_sheet: { team: teamB, total_payroll: payB, apron_status: classifyApron(payB) },
+        team_c_cap_sheet: isThree ? { team: teamC, total_payroll: payC, apron_status: classifyApron(payC) } : null,
+      };
+
+      const headers = { 'Content-Type': 'application/json' };
+      const key = document.getElementById('apiKeyInput').value.trim();
+      if (key) headers['X-API-Key'] = key;
+
+      try {
+        const resp = await fetch('/simulate-trade/stream', { method: 'POST', headers, body: JSON.stringify(body) });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            const ev = (lines.find(l => l.startsWith('event:')) || '').slice(6).trim();
+            const dataLine = (lines.find(l => l.startsWith('data:')) || '').slice(5).trim();
+            if (!dataLine) continue;
+            const parsed = JSON.parse(dataLine);
+            if (ev === 'node_update') {
+              const { node, update } = parsed;
+              if (node === 'scouting') appendTimeline('Scouting Node', (update.news_context || []).slice(0, 2).join(' | '), 'border-sky-400');
+              if (node === 'coach') appendTimeline('Win-Now Coach', (update.coach_notes || []).slice(-1)[0] || '', 'border-emerald-400');
+              if (node === 'gm') appendTimeline(`Rebuild GM (Iter ${update.iteration})`, (update.gm_notes || []).slice(-1)[0] || '', 'border-amber-400');
+              if (node === 'cap_arbiter' && update.cap_validation) {
+                const cv = update.cap_validation;
+                appendTimeline('Cap Arbiter', cv.summary, cv.is_legal ? 'border-emerald-500' : 'border-rose-500');
+                capBox.classList.remove('hidden');
+                document.getElementById('capSummary').textContent = cv.summary;
+              }
+            } else if (ev === 'complete') {
+              const memo = parsed.final_summary || '';
+              const isVetoed = /VERDICT:\s*(REJECTED|VETOED)|FINAL DECISION:\s*(REJECTED|VETOED)/i.test(memo);
+              if (parsed.status === 'approved' && isVetoed) {
+                badge.textContent = parsed.iteration > 1 ? 'REPAIRED · FO VETOED' : 'CAP LEGAL · FO VETOED';
+                badge.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300';
+              } else if (parsed.status === 'approved') {
+                badge.textContent = parsed.iteration > 1 ? 'AUTO-REPAIRED · APPROVED' : 'APPROVED';
+                badge.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300';
+              } else {
+                badge.textContent = parsed.status.toUpperCase();
+                badge.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-300';
+              }
+              if (memo) {
+                memoBox.classList.remove('hidden');
+                document.getElementById('memoText').innerHTML = renderMemoHtml(memo);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        appendTimeline('Error', err.message, 'border-rose-500');
+        badge.textContent = 'ERROR'; badge.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-300';
+      } finally {
+        btn.disabled = false; btn.textContent = 'Simulate Trade (Live Stream)';
+      }
+    }
+  </script>
+</body>
+</html>

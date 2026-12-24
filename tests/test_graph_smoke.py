@@ -42,6 +42,14 @@ def test_llm_provider_passes_thinking_level_for_gemini_4(monkeypatch) -> None:
         _, kwargs = mock_bedrock.call_args
         assert kwargs["model"] == "us.amazon.nova-2-lite-v1:0"
 
+    monkeypatch.setenv("WANDB_API_KEY", "test-forge-key")
+    with patch("src.providers.llm.ChatOpenAI") as mock_openai:
+        get_llm(role="worker", provider_override="coreweave_forge")
+        _, kwargs = mock_openai.call_args
+        assert kwargs["model"] == "meta-llama/Llama-3.1-8B-Instruct"
+        assert kwargs["base_url"] == "https://api.inference.wandb.ai/v1"
+        assert kwargs["api_key"] == "test-forge-key"
+
 
 def test_graph_legal_trade_approves_on_first_pass() -> None:
     proposal = TradeProposal(
@@ -231,8 +239,11 @@ def test_fastapi_api_key_and_rate_limit(monkeypatch) -> None:
         "team_b_cap_sheet": {"team": "CHI", "total_payroll": 175000000, "apron_status": "over_cap"},
     }
 
-    # Health stays public
+    # Health & War-Room UI stay public
     assert client.get("/health").status_code == 200
+    ui_resp = client.get("/")
+    assert ui_resp.status_code == 200
+    assert "NBA Front Office War Room" in ui_resp.text
 
     # Missing or wrong key -> 401
     assert client.post("/simulate-trade", json=payload).status_code == 401
@@ -261,3 +272,54 @@ def test_fastapi_api_key_and_rate_limit(monkeypatch) -> None:
         assert rl_resp.status_code == 429
 
     _request_timestamps.clear()
+
+
+def test_structured_json_logging_embeds_otel_trace_ids() -> None:
+    import json
+    import logging
+
+    from src.providers.telemetry import StructuredJsonFormatter, get_tracer
+
+    tracer = get_tracer("test.logging")
+    formatter = StructuredJsonFormatter()
+
+    with tracer.start_as_current_span("test.span"):
+        record = logging.LogRecord(
+            name="test.logger",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="hello %s",
+            args=("world",),
+            exc_info=None,
+        )
+        parsed = json.loads(formatter.format(record))
+        assert parsed["severity"] == "INFO"
+        assert parsed["message"] == "hello world"
+        assert len(parsed["trace_id"]) == 32
+        assert len(parsed["span_id"]) == 16
+
+
+def test_weave_tracing_noop_and_enabled(monkeypatch) -> None:
+    from src.providers.telemetry import configure_weave, weave_op
+
+    configure_weave.cache_clear()
+    monkeypatch.delenv("WEAVE_PROJECT", raising=False)
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    assert configure_weave() is False
+
+    @weave_op
+    def _add(a: int, b: int) -> int:
+        return a + b
+
+    assert _add(2, 3) == 5
+
+    configure_weave.cache_clear()
+    monkeypatch.setenv("WEAVE_PROJECT", "sports-gm-multi-agent")
+    monkeypatch.setenv("WANDB_API_KEY", "test-wandb-key")
+    with patch("weave.init") as mock_init, patch("weave.op", return_value=lambda fn: fn) as mock_op:
+        assert configure_weave() is True
+        mock_init.assert_called_once_with("sports-gm-multi-agent")
+        assert _add(4, 5) == 9
+        mock_op.assert_called_once()
+    configure_weave.cache_clear()
