@@ -1,6 +1,6 @@
 [project]
 name = "sports-gm-multi-agent"
-version = "2.0.0"
+version = "2.0.1"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
